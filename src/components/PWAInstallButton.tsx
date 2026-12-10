@@ -71,18 +71,27 @@ export const PWAInstallButton: React.FC = () => {
                 </div>
                 <ol className="list-decimal list-inside space-y-1.5 text-slate-300 pl-1 leading-relaxed">
                   <li>
-                    Buka halaman ini di browser <strong>Google Chrome</strong> (jangan pakai browser bawaan/WA).
+                    Pastikan membuka link aplikasi langsung di <strong>Google Chrome</strong> (tab normal, bukan Mode Samaran/Incognito, bukan di dalam browser WA/AI Studio).
                   </li>
                   <li>
                     Ketuk ikon <strong>Titik Tiga (⋮)</strong> di pojok kanan atas Chrome.
                   </li>
                   <li>
-                    Pilih menu <strong>"Tambahkan ke Layar Utama"</strong> ➡️ <strong>"Instal Aplikasi"</strong> (tunggu hingga muncul proses instalasi APK mini Chrome).
+                    Pilih <strong>"Tambahkan ke Layar Utama"</strong> ➡️ <strong>"Instal Aplikasi"</strong>.
                   </li>
                   <li>
-                    Jika pernah menginstal versi lama dan StrukKilat belum muncul saat tekan <strong>Bagikan</strong> di BRImo, hapus ikon lama lalu instal ulang sekali agar menu Share Android diperbarui.
+                    Jika pernah memasang versi lama, hapus dulu ikon lama di HP lalu instal ulang agar menu Share Android diperbarui.
                   </li>
                 </ol>
+              </div>
+
+              <div className="p-3 bg-amber-950/30 rounded-xl space-y-1 border border-amber-500/30">
+                <div className="font-semibold text-amber-300">Jika Muncul Tulisan "Tidak Bisa Diinstal" di Chrome:</div>
+                <ul className="list-disc list-inside space-y-1 text-slate-300 pl-1 text-[11px]">
+                  <li>Pastikan tidak membuka lewat pratinjau/iframe atau Mode Samaran (Incognito).</li>
+                  <li>Refresh halaman 1x di Chrome lalu tunggu 2 detik sebelum mengetuk <strong>Instal Aplikasi</strong>.</li>
+                  <li>Jika memakai tautan preview yang butuh login Google, gunakan domain publik/hosting Anda atau buka di Chrome dengan akun Google yang sama.</li>
+                </ul>
               </div>
 
               <div className="p-3 bg-indigo-950/40 rounded-xl space-y-1 border border-indigo-500/30">

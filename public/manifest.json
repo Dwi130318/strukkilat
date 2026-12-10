@@ -1,11 +1,10 @@
 {
-  "id": "strukkilat-pos",
+  "id": "/",
   "name": "StrukKilat.POS - Cetak Struk Transfer & Token Listrik",
   "short_name": "StrukKilat",
   "description": "Aplikasi cetak struk bukti transfer dan token listrik PLN ke printer thermal Bluetooth.",
   "start_url": "/",
   "display": "standalone",
-  "display_override": ["standalone", "window-controls-overlay"],
   "background_color": "#020617",
   "theme_color": "#020617",
   "orientation": "portrait",
@@ -42,16 +41,7 @@
       "files": [
         {
           "name": "receipt_image",
-          "accept": [
-            "image/*",
-            "image/jpeg",
-            "image/png",
-            "image/webp",
-            ".jpg",
-            ".jpeg",
-            ".png",
-            ".webp"
-          ]
+          "accept": ["image/*", "image/jpeg", "image/png", "image/webp"]
         }
       ]
     }

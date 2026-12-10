@@ -11,10 +11,12 @@ const SHARED_RECEIPT_CACHE_KEY = '/__shared-receipt__';
 self.skipWaiting();
 clientsClaim();
 
-// Precache assets injected by VitePWA injectManifest
+// Precache assets injected by VitePWA injectManifest (production only)
 const manifestEntries = self.__WB_MANIFEST || [];
-precacheAndRoute(manifestEntries);
-cleanupOutdatedCaches();
+if (!import.meta.env.DEV) {
+  precacheAndRoute(manifestEntries);
+  cleanupOutdatedCaches();
+}
 
 // Intercept Web Share Target POST locally so sharing from BRImo / Gallery / WhatsApp
 // never depends on server-side upload memory or cross-app proxy redirects.

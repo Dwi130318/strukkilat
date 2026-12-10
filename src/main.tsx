@@ -58,6 +58,14 @@ class RootErrorBoundary extends Component<Props, State> {
   }
 }
 
+if ('serviceWorker' in navigator && import.meta.env.DEV) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/dev-sw.js?dev-sw', { type: 'module', scope: '/' })
+      .catch((err) => console.warn('Dev SW registration skipped:', err));
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
     <App />
