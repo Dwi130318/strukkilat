@@ -10,6 +10,9 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
@@ -34,12 +37,6 @@ export default defineConfig(() => {
               purpose: 'any',
             },
             {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-            {
               src: '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
@@ -62,18 +59,28 @@ export default defineConfig(() => {
               files: [
                 {
                   name: 'receipt_image',
-                  accept: ['image/*', 'image/jpeg', 'image/png', 'image/webp'],
+                  accept: [
+                    'image/*',
+                    'image/jpeg',
+                    'image/png',
+                    'image/webp',
+                    '.jpg',
+                    '.jpeg',
+                    '.png',
+                    '.webp',
+                  ],
                 },
               ],
             },
           },
         },
-        workbox: {
+        injectManifest: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api/],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: 'module',
+          navigateFallback: 'index.html',
         },
       }),
     ],

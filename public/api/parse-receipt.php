@@ -83,7 +83,33 @@ $mode = !empty($requestData['mode']) ? $requestData['mode'] : 'transfer';
 $cleanBase64 = preg_replace('#^data:image/[^;]+;base64,#', '', $imageBase64);
 
 // 3. Prompt OCR
-if ($mode === 'pln_token') {
+if ($mode === 'auto') {
+    $prompt = "Kamu adalah ahli OCR khusus bukti transaksi keuangan Indonesia (terutama BRImo BRI, BCA, Mandiri Livin, BNI, BSI, DANA, GoPay, PLN Mobile). Pertama tentukan field \"detectedMode\" ke salah satu dari: \"transfer\", \"pln_token\", atau \"virtual_account\". Lalu ekstrak seluruh field yang relevan dalam format JSON murni tanpa markdown:
+{
+  \"detectedMode\": \"transfer | pln_token | virtual_account\",
+  \"bankSource\": \"string\",
+  \"bankDestination\": \"string\",
+  \"recipientName\": \"string\",
+  \"recipientAccount\": \"string\",
+  \"senderName\": \"string\",
+  \"senderAccount\": \"string\",
+  \"meterNumber\": \"string\",
+  \"customerId\": \"string\",
+  \"customerName\": \"string\",
+  \"tariffPower\": \"string\",
+  \"tokenNumber\": \"string (20 digit dipisah spasi tiap 4 digit)\",
+  \"kwhAmount\": \"string\",
+  \"vaNumber\": \"string\",
+  \"billerName\": \"string\",
+  \"amount\": integer nominal utama tanpa titik,
+  \"adminFee\": integer biaya admin,
+  \"transactionDate\": \"string (DD/MM/YYYY)\",
+  \"transactionTime\": \"string (HH:MM WIB)\",
+  \"refNumber\": \"string\",
+  \"status\": \"SUKSES\",
+  \"notes\": \"string\"
+}";
+} elseif ($mode === 'pln_token') {
     $prompt = "Kamu adalah ahli OCR khusus struk dan bukti pembelian TOKEN LISTRIK PLN PRABAYAR Indonesia. Ekstrak data token listrik PLN secara sangat akurat dalam format JSON murni tanpa markdown:
 {
   \"meterNumber\": \"string (11 digit nomor meter)\",
@@ -200,13 +226,17 @@ if ($parsedResult) {
     if (!empty($parsedResult['recipientAccount'])) {
         $parsedResult['recipientAccount'] = preg_replace('/\s+/', '', strval($parsedResult['recipientAccount']));
     }
+    $detectedMode = !empty($parsedResult['detectedMode']) ? $parsedResult['detectedMode'] : ($mode === 'auto' ? 'transfer' : $mode);
     echo json_encode([
         'success' => true,
+        'isFallback' => false,
+        'detectedMode' => $detectedMode,
         'data' => $parsedResult
     ]);
 } else {
     echo json_encode([
         'success' => false,
+        'isFallback' => true,
         'error' => 'AI Gemini belum berhasil membaca gambar: ' . $lastErrorMsg,
         'warning' => 'Kendala AI: ' . $lastErrorMsg
     ]);

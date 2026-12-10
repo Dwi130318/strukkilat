@@ -67,30 +67,30 @@ export const PWAInstallButton: React.FC = () => {
               <div className="p-3 bg-slate-800/80 rounded-xl space-y-2 border border-slate-700/60">
                 <div className="font-bold text-emerald-400 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" />
-                  Langkah Mudah (Browser Google Chrome Android):
+                  Agar Muncul di Menu "Bagikan" BRImo (Chrome Android):
                 </div>
                 <ol className="list-decimal list-inside space-y-1.5 text-slate-300 pl-1 leading-relaxed">
                   <li>
-                    Buka tautan website ini di browser <strong>Google Chrome</strong> di HP Anda.
+                    Buka halaman ini di browser <strong>Google Chrome</strong> (jangan pakai browser bawaan/WA).
                   </li>
                   <li>
                     Ketuk ikon <strong>Titik Tiga (⋮)</strong> di pojok kanan atas Chrome.
                   </li>
                   <li>
-                    Pilih menu <strong>"Tambahkan ke Layar Utama"</strong> atau <strong>"Instal Aplikasi"</strong>.
+                    Pilih menu <strong>"Tambahkan ke Layar Utama"</strong> ➡️ <strong>"Instal Aplikasi"</strong> (tunggu hingga muncul proses instalasi APK mini Chrome).
                   </li>
                   <li>
-                    Klik <strong>Instal / Tambahkan</strong>.
+                    Jika pernah menginstal versi lama dan StrukKilat belum muncul saat tekan <strong>Bagikan</strong> di BRImo, hapus ikon lama lalu instal ulang sekali agar menu Share Android diperbarui.
                   </li>
                 </ol>
               </div>
 
-              <div className="p-3 bg-slate-800/50 rounded-xl space-y-1 border border-slate-700/40">
-                <div className="font-semibold text-white">Keunggulan Terinstal di Android:</div>
-                <ul className="list-disc list-inside space-y-1 text-slate-400 pl-1">
-                  <li>Bisa dibuka langsung dari icon di layar HP (seperti aplikasi APK biasa).</li>
-                  <li>Layar penuh (Full Screen) tanpa bilah alamat browser.</li>
-                  <li>Bisa langsung cetak ke printer Bluetooth thermal kasir portabel Anda.</li>
+              <div className="p-3 bg-indigo-950/40 rounded-xl space-y-1 border border-indigo-500/30">
+                <div className="font-semibold text-indigo-300">Cara Pakai dari BRImo (Tanpa Screenshot):</div>
+                <ul className="list-disc list-inside space-y-1 text-slate-300 pl-1">
+                  <li>Selesai transaksi di BRImo, tekan tombol <strong>Bagikan / Share</strong> pada resi.</li>
+                  <li>Pilih <strong>StrukKilat</strong> dari daftar aplikasi.</li>
+                  <li>StrukKilat otomatis terbuka, mendeteksi Transfer / Token PLN / BRIVA, dan siap dicetak!</li>
                 </ul>
               </div>
 

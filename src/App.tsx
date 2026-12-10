@@ -68,8 +68,12 @@ export default function App() {
   });
 
   const [settings, setSettings] = useState<PrintSettings>(() => {
-    const saved = localStorage.getItem('strukkilat_settings');
-    return saved ? JSON.parse(saved) : DEFAULT_PRINT_SETTINGS;
+    try {
+      const saved = localStorage.getItem('strukkilat_settings');
+      return saved ? { ...DEFAULT_PRINT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_PRINT_SETTINGS;
+    } catch {
+      return DEFAULT_PRINT_SETTINGS;
+    }
   });
 
   // Transfer Receipt State (Mulai KOSONG saat buka aplikasi sesuai permintaan pengguna)
@@ -80,133 +84,319 @@ export default function App() {
 
   // Virtual Account State (Mulai KOSONG saat buka aplikasi)
   const [virtualAccount, setVirtualAccount] = useState<VirtualAccountData>(() => {
-    const saved = localStorage.getItem('strukkilat_va');
-    return saved ? JSON.parse(saved) : EMPTY_VIRTUAL_ACCOUNT;
+    try {
+      const saved = localStorage.getItem('strukkilat_va');
+      return saved ? JSON.parse(saved) : EMPTY_VIRTUAL_ACCOUNT;
+    } catch {
+      return EMPTY_VIRTUAL_ACCOUNT;
+    }
+  });
+
+  const [history, setHistory] = useState<ReceiptData[]>(() => {
+    try {
+      const saved = localStorage.getItem('strukkilat_history');
+      return saved ? JSON.parse(saved) : SAMPLE_RECEIPTS;
+    } catch {
+      return SAMPLE_RECEIPTS;
+    }
   });
 
   const [isProcessingOcr, setIsProcessingOcr] = useState(false);
+  // Transient in-memory preview for images received via Android Share Sheet (never persisted to localStorage)
+  const [sharedPreview, setSharedPreview] = useState<{ dataUrl: string; mimeType: string; filename?: string } | null>(null);
+  const hasHandledShareRef = useRef(false);
 
-  // Auto-process file shared directly from BRImo / Android Share Sheet
+  // Detect real MIME type from Blob magic bytes (Android FileProvider often sends application/octet-stream)
+  const inferBlobMimeType = async (blob: Blob): Promise<string> => {
+    try {
+      const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+      if (header.length >= 4 && header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) {
+        return 'image/png';
+      }
+      if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+        return 'image/jpeg';
+      }
+      if (
+        header.length >= 12 &&
+        header[0] === 0x52 &&
+        header[1] === 0x49 &&
+        header[2] === 0x46 &&
+        header[3] === 0x46 &&
+        header[8] === 0x57 &&
+        header[9] === 0x45 &&
+        header[10] === 0x42 &&
+        header[11] === 0x50
+      ) {
+        return 'image/webp';
+      }
+    } catch {}
+    if (blob.type && blob.type.startsWith('image/') && blob.type !== 'image/*') {
+      return blob.type;
+    }
+    return 'image/jpeg';
+  };
+
+  // Convert shared Blob to crisp dataUrl (compressing only if > 4MB)
+  const sharedBlobToDataUrl = async (blob: Blob, mimeType: string): Promise<{ dataUrl: string; mimeType: string }> => {
+    const rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve((reader.result as string) || '');
+      reader.onerror = () => reject(new Error('Gagal membaca file gambar yang dibagikan.'));
+      reader.readAsDataURL(blob);
+    });
+
+    if (blob.size <= 4 * 1024 * 1024) {
+      // Ensure data URL prefix carries the inferred image MIME type
+      const base64Part = rawDataUrl.includes('base64,') ? rawDataUrl.split('base64,')[1] : rawDataUrl;
+      return { dataUrl: `data:${mimeType};base64,${base64Part}`, mimeType };
+    }
+
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX_DIM = 2400;
+        let width = img.width;
+        let height = img.height;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          if (width > height) {
+            height = Math.round((height * MAX_DIM) / width);
+            width = MAX_DIM;
+          } else {
+            width = Math.round((width * MAX_DIM) / height);
+            height = MAX_DIM;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.92), mimeType: 'image/jpeg' });
+          return;
+        }
+        resolve({ dataUrl: rawDataUrl, mimeType });
+      };
+      img.onerror = () => resolve({ dataUrl: rawDataUrl, mimeType });
+      img.src = rawDataUrl;
+    });
+  };
+
+  // Call OCR endpoint on a shared image (supports 'auto' or explicit mode)
+  const runOcrOnSharedImage = async (
+    dataUrl: string,
+    mimeType: string,
+    requestedMode: AppMode | 'auto'
+  ) => {
+    setIsProcessingOcr(true);
+    showToast(
+      requestedMode === 'auto'
+        ? 'Mendeteksi jenis bukti transaksi & membaca data...'
+        : 'Memindai ulang gambar dengan mode terpilih...',
+      'info'
+    );
+
+    try {
+      let ocrRes = await fetch('/api/parse-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          mimeType,
+          mode: requestedMode,
+        }),
+      });
+      if (ocrRes.status === 404 || ocrRes.status === 405) {
+        ocrRes = await fetch('/api/parse-receipt.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: dataUrl,
+            mimeType,
+            mode: requestedMode,
+          }),
+        });
+      }
+
+      const ocrJson = await ocrRes.json();
+      const parsed = ocrJson.data || {};
+      const isFallback = Boolean(ocrJson.isFallback) || ocrJson.success === false;
+      const resolvedMode: AppMode =
+        ocrJson.detectedMode === 'pln_token' ||
+        ocrJson.detectedMode === 'virtual_account' ||
+        ocrJson.detectedMode === 'transfer'
+          ? ocrJson.detectedMode
+          : requestedMode === 'auto'
+          ? 'transfer'
+          : requestedMode;
+
+      setMode(resolvedMode);
+
+      if (resolvedMode === 'pln_token') {
+        const nominal = Number(parsed.amount) || 100000;
+        const cleanPln: PlnTokenData = {
+          id: 'pln-' + Date.now(),
+          meterNumber: parsed.meterNumber || '-',
+          customerId: parsed.customerId || '-',
+          customerName: parsed.customerName || 'PELANGGAN PLN',
+          tariffPower: parsed.tariffPower || 'R1 / 1300 VA',
+          tokenNumber: parsed.tokenNumber || '3819 4820 1928 4719 0192',
+          kwhAmount: parsed.kwhAmount || '-',
+          amount: nominal,
+          adminFee: 0,
+          agentFee: 0,
+          totalAmount: nominal,
+          transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
+          transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+          refNumber: parsed.refNumber || 'PLN' + Date.now().toString().slice(-8),
+          createdAt: new Date().toISOString(),
+        };
+        setPlnToken(cleanPln);
+        if (isFallback) {
+          showToast(ocrJson.warning || 'Draf token dimuat. Silakan periksa & lengkapi manual.', 'info');
+        } else {
+          showToast('Bukti Token PLN dari BRImo berhasil dibaca & siap dicetak!', 'success');
+        }
+      } else if (resolvedMode === 'virtual_account') {
+        const nominal = Number(parsed.amount) || 250000;
+        const admin = Number(parsed.adminFee) || 0;
+        const cleanVa: VirtualAccountData = {
+          id: 'va-' + Date.now(),
+          bankSource: parsed.bankSource || 'BRI',
+          vaProvider: parsed.vaProvider || 'BRIVA',
+          vaNumber: String(parsed.vaNumber || '1280081298765432').replace(/\s+/g, ''),
+          billerName: parsed.billerName || 'VIRTUAL ACCOUNT',
+          customerName: parsed.customerName || 'PELANGGAN VA',
+          amount: nominal,
+          adminFee: admin,
+          agentFee: 0,
+          totalAmount: nominal + admin,
+          transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
+          transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+          refNumber: parsed.refNumber || 'VA' + Date.now().toString().slice(-8),
+          status: (String(parsed.status || '').toUpperCase().includes('BERHASIL') ? 'BERHASIL' : 'SUKSES') as any,
+          notes: parsed.notes || '',
+          createdAt: new Date().toISOString(),
+        };
+        setVirtualAccount(cleanVa);
+        if (isFallback) {
+          showToast(ocrJson.warning || 'Draf Virtual Account dimuat. Silakan lengkapi manual.', 'info');
+        } else {
+          showToast('Bukti Virtual Account dari BRImo berhasil dibaca & siap dicetak!', 'success');
+        }
+      } else {
+        const nominal = Number(parsed.amount) || 100000;
+        const bankFee = Number(parsed.bankAdminFee) || 0;
+        const cleanReceipt: ReceiptData = {
+          id: 'receipt-' + Date.now(),
+          bankSource: parsed.bankSource || 'BRI (BRImo)',
+          bankDestination: parsed.bankDestination || 'BANK TUJUAN',
+          recipientName: parsed.recipientName || 'PENERIMA TRANSFER',
+          recipientAccount: String(parsed.recipientAccount || '-').replace(/\s+/g, ''),
+          senderName: parsed.senderName || '',
+          senderAccount: parsed.senderAccount || '',
+          amount: nominal,
+          bankAdminFee: bankFee,
+          agentFee: 0,
+          totalAmount: nominal + bankFee,
+          transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
+          transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+          refNumber: parsed.refNumber || 'TRX' + Date.now().toString().slice(-8),
+          transactionType: 'TRANSFER ANTAR BANK',
+          status: (String(parsed.status || '').toUpperCase().includes('SUKSES') ? 'SUKSES' : 'BERHASIL') as any,
+          notes: parsed.notes || '',
+          customerName: '',
+          cashierName: 'Kasir',
+          createdAt: new Date().toISOString(),
+        };
+        setReceipt(cleanReceipt);
+        if (!isFallback) {
+          setHistory((prev) => [cleanReceipt, ...prev.filter((i) => i.id !== cleanReceipt.id)].slice(0, 30));
+          showToast('Bukti transfer BRImo berhasil dibaca & siap dicetak!', 'success');
+        } else {
+          showToast(ocrJson.warning || 'Gambar diterima. Silakan lengkapi atau pilih mode lalu Pindai Ulang.', 'info');
+        }
+      }
+    } catch (err) {
+      console.error('Error processing shared receipt:', err);
+      showToast('Gagal memindai struk yang dibagikan. Silakan coba Pindai Ulang.', 'error');
+    } finally {
+      setIsProcessingOcr(false);
+    }
+  };
+
+  // Auto-process file shared directly from BRImo / Android Share Sheet (local Cache Storage or Server fallback)
   useEffect(() => {
+    if (hasHandledShareRef.current) return;
     const params = new URLSearchParams(window.location.search);
+    const isSharedLocal = params.get('shared_local') === '1';
     const sharedId = params.get('shared_id');
-    if (!sharedId) return;
+    const sharedError = params.get('shared_error');
+
+    if (!isSharedLocal && !sharedId && !sharedError) return;
+    hasHandledShareRef.current = true;
 
     // Clean URL query without page reload
     window.history.replaceState({}, '', '/');
 
-    const fetchAndProcessShared = async () => {
-      setIsProcessingOcr(true);
-      showToast('Menerima bukti transaksi dari BRImo / Android...', 'info');
+    if (sharedError) {
+      if (sharedError === 'no_image') {
+        showToast('Aplikasi pengirim hanya membagikan teks tanpa gambar bukti transaksi.', 'error');
+      } else {
+        showToast('Gagal menerima gambar yang dibagikan. Silakan coba bagikan ulang dari BRImo.', 'error');
+      }
+      return;
+    }
 
+    const handleIncomingShare = async () => {
       try {
-        const res = await fetch(`/api/shared-file/${sharedId}`);
-        const json = await res.json();
-        if (!json.success || !json.dataUrl) {
-          showToast('Gagal memuat gambar bukti transfer yang dibagikan.', 'error');
+        if (isSharedLocal && 'caches' in window) {
+          const cache = await caches.open('strukkilat-share-target-v1');
+          const cachedResponse = await cache.match('/__shared-receipt__');
+          if (cachedResponse) {
+            const filenameHeader = cachedResponse.headers.get('X-Shared-Filename');
+            const filename = filenameHeader ? decodeURIComponent(filenameHeader) : 'brimo-receipt.jpg';
+            const blob = await cachedResponse.blob();
+            await cache.delete('/__shared-receipt__');
+
+            const mimeType = await inferBlobMimeType(blob);
+            const { dataUrl, mimeType: finalMime } = await sharedBlobToDataUrl(blob, mimeType);
+            setSharedPreview({ dataUrl, mimeType: finalMime, filename });
+            await runOcrOnSharedImage(dataUrl, finalMime, 'auto');
+            return;
+          }
+          showToast('Gambar share lokal sudah kedaluwarsa. Silakan bagikan ulang dari BRImo.', 'error');
           return;
         }
 
-        const ocrRes = await fetch('/api/parse-receipt', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: json.dataUrl,
-            mimeType: json.mimeType || 'image/jpeg',
-            mode: mode,
-          }),
-        });
-
-        const ocrJson = await ocrRes.json();
-        const parsed = ocrJson.data || {};
-
-        if (mode === 'pln_token') {
-          const nominal = Number(parsed.amount) || 100000;
-          const cleanPln: PlnTokenData = {
-            id: 'pln-' + Date.now(),
-            meterNumber: parsed.meterNumber || '-',
-            customerId: parsed.customerId || '-',
-            customerName: parsed.customerName || 'PELANGGAN PLN',
-            tariffPower: parsed.tariffPower || 'R1 / 1300 VA',
-            tokenNumber: parsed.tokenNumber || '3819 4820 1928 4719 0192',
-            kwhAmount: parsed.kwhAmount || '-',
-            amount: nominal,
-            adminFee: 0,
-            agentFee: 0,
-            totalAmount: nominal,
-            transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
-            transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-            refNumber: parsed.refNumber || 'PLN' + Date.now().toString().slice(-8),
-            createdAt: new Date().toISOString(),
-          };
-          setPlnToken(cleanPln);
-          showToast('Bukti transaksi PLN siap dicetak!', 'success');
-        } else if (mode === 'virtual_account') {
-          const nominal = Number(parsed.amount) || 250000;
-          const admin = Number(parsed.adminFee) || 0;
-          const cleanVa: VirtualAccountData = {
-            id: 'va-' + Date.now(),
-            bankSource: parsed.bankSource || 'BRI',
-            vaProvider: parsed.vaProvider || 'BRIVA',
-            vaNumber: (parsed.vaNumber || '1280081298765432').replace(/\s+/g, ''),
-            billerName: parsed.billerName || 'SHOPEEPAY',
-            customerName: parsed.customerName || 'PELANGGAN VA',
-            amount: nominal,
-            adminFee: admin,
-            agentFee: 0,
-            totalAmount: nominal + admin,
-            transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
-            transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-            refNumber: parsed.refNumber || 'VA' + Date.now().toString().slice(-8),
-            status: (parsed.status?.toUpperCase().includes('SUKSES') ? 'SUKSES' : 'BERHASIL') as any,
-            notes: parsed.notes || '',
-            createdAt: new Date().toISOString(),
-          };
-          setVirtualAccount(cleanVa);
-          showToast('Bukti transaksi Virtual Account siap dicetak!', 'success');
-        } else {
-          const nominal = Number(parsed.amount) || 100000;
-          const bankFee = Number(parsed.bankAdminFee) || 0;
-          const cleanReceipt: ReceiptData = {
-            id: 'receipt-' + Date.now(),
-            bankSource: parsed.bankSource || 'M-BANKING BRImo',
-            bankDestination: parsed.bankDestination || 'BANK TUJUAN',
-            recipientName: parsed.recipientName || 'PENERIMA TRANSFER',
-            recipientAccount: (parsed.recipientAccount || '-').replace(/\s+/g, ''),
-            senderName: parsed.senderName || '',
-            senderAccount: parsed.senderAccount || '',
-            amount: nominal,
-            bankAdminFee: bankFee,
-            agentFee: 0,
-            totalAmount: nominal + bankFee,
-            transactionDate: parsed.transactionDate || new Date().toLocaleDateString('id-ID'),
-            transactionTime: parsed.transactionTime || new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-            refNumber: parsed.refNumber || 'TRX' + Date.now().toString().slice(-8),
-            transactionType: 'TRANSFER ANTAR BANK',
-            status: (parsed.status?.toUpperCase().includes('SUKSES') ? 'SUKSES' : 'BERHASIL') as any,
-            notes: parsed.notes || '',
-            customerName: '',
-            cashierName: 'Kasir',
-            createdAt: new Date().toISOString(),
-          };
-          setReceipt(cleanReceipt);
-          setHistory((prev) => [cleanReceipt, ...prev.filter((i) => i.id !== cleanReceipt.id)].slice(0, 30));
-          showToast('Bukti transfer BRImo berhasil dibaca & siap dicetak!', 'success');
+        if (sharedId) {
+          setIsProcessingOcr(true);
+          showToast('Menerima bukti transaksi dari BRImo / Android...', 'info');
+          let res = await fetch(`/api/shared-file/${encodeURIComponent(sharedId)}`);
+          if (res.status === 404 || res.status === 405) {
+            res = await fetch(`/api/shared-file.php?id=${encodeURIComponent(sharedId)}`);
+          }
+          const json = await res.json();
+          if (!json.success || !json.dataUrl) {
+            showToast('Gagal memuat gambar bukti transaksi yang dibagikan.', 'error');
+            setIsProcessingOcr(false);
+            return;
+          }
+          const mimeType = json.mimeType || 'image/jpeg';
+          setSharedPreview({ dataUrl: json.dataUrl, mimeType, filename: 'brimo-receipt.jpg' });
+          await runOcrOnSharedImage(json.dataUrl, mimeType, 'auto');
         }
-      } catch (err: any) {
-        console.error('Error processing shared file:', err);
-        showToast('Gagal memproses struk yang dibagikan.', 'error');
-      } finally {
+      } catch (err) {
+        console.error('Error loading incoming shared receipt:', err);
+        showToast('Gagal memuat gambar yang dibagikan.', 'error');
         setIsProcessingOcr(false);
       }
     };
 
-    fetchAndProcessShared();
-  }, [mode]);
-  const [history, setHistory] = useState<ReceiptData[]>(() => {
-    const saved = localStorage.getItem('strukkilat_history');
-    return saved ? JSON.parse(saved) : SAMPLE_RECEIPTS;
-  });
+    handleIncomingShare();
+  }, []);
 
   // Modals & UI States
   const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
@@ -806,6 +996,11 @@ ${store.footerDisclaimer || 'SILAHKAN SIMPAN RESI INI SEBAGAI BUKTI PEMBAYARAN Y
               isProcessing={isProcessingOcr}
               setIsProcessing={setIsProcessingOcr}
               defaultAgentFee={store.defaultAgentFee}
+              sharedPreview={sharedPreview}
+              onClearSharedPreview={() => setSharedPreview(null)}
+              onRescanSharedImage={() =>
+                sharedPreview && runOcrOnSharedImage(sharedPreview.dataUrl, sharedPreview.mimeType, mode)
+              }
             />
 
             {/* 2. Interactive Form Editor */}

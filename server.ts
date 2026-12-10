@@ -24,9 +24,34 @@ const upload = multer({
 interface SharedFileData {
   buffer: Buffer;
   mimetype: string;
+  title?: string;
+  text?: string;
   createdAt: number;
 }
 const sharedFilesMap = new Map<string, SharedFileData>();
+
+// Infer real image MIME type from binary magic bytes (Android FileProvider often sends application/octet-stream)
+const detectImageMimeType = (buffer: Buffer, declaredMime?: string): string => {
+  if (buffer.length >= 4) {
+    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      return 'image/png';
+    }
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (
+      buffer.length >= 12 &&
+      buffer.toString('ascii', 0, 4) === 'RIFF' &&
+      buffer.toString('ascii', 8, 12) === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+  }
+  if (declaredMime && declaredMime.startsWith('image/') && declaredMime !== 'image/*') {
+    return declaredMime;
+  }
+  return 'image/jpeg';
+};
 
 // Periodically clean up items older than 10 minutes
 setInterval(() => {
@@ -48,24 +73,27 @@ app.post('/api/share-target', upload.any(), (req, res) => {
     const files = req.files as Express.Multer.File[] | undefined;
     const file = (files && files.length > 0) ? files[0] : (req.file || null);
 
-    if (!file) {
+    if (!file || !file.buffer || file.buffer.length === 0) {
       console.warn('Share target received without file, body:', req.body);
-      return res.redirect(303, '/');
+      return res.redirect(303, '/?shared_error=no_image');
     }
 
+    const detectedMime = detectImageMimeType(file.buffer, file.mimetype);
     const id = crypto.randomBytes(12).toString('hex');
     sharedFilesMap.set(id, {
       buffer: file.buffer,
-      mimetype: file.mimetype || 'image/jpeg',
+      mimetype: detectedMime,
+      title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+      text: typeof req.body?.text === 'string' ? req.body.text : undefined,
       createdAt: Date.now(),
     });
 
-    console.log(`Successfully received shared receipt from Android (ID: ${id}, size: ${file.size} bytes)`);
+    console.log(`Successfully received shared receipt from Android (ID: ${id}, mime: ${detectedMime}, size: ${file.size} bytes)`);
     // Redirect to root with query param so React picks it up
     return res.redirect(303, `/?shared_id=${id}`);
   } catch (err) {
     console.error('Share target error:', err);
-    return res.redirect(303, '/');
+    return res.redirect(303, '/?shared_error=failed');
   }
 });
 
@@ -76,12 +104,15 @@ app.get('/api/shared-file/:id', (req, res) => {
   if (!item) {
     return res.status(404).json({ error: 'File tidak ditemukan atau telah kedaluwarsa.' });
   }
-  // Return as base64 JSON payload
+  // Return as base64 JSON payload and clear from server memory after read
   const base64 = `data:${item.mimetype};base64,${item.buffer.toString('base64')}`;
+  sharedFilesMap.delete(id);
   return res.json({
     success: true,
     dataUrl: base64,
     mimeType: item.mimetype,
+    title: item.title,
+    text: item.text,
   });
 });
 
@@ -117,11 +148,15 @@ const extractCleanBase64 = (raw: string): string => {
 // API: OCR Proof of Transfer Image
 app.post('/api/parse-receipt', async (req, res) => {
   try {
-    const { imageBase64, mimeType = 'image/jpeg', mode = 'transfer' } = req.body;
+    const { imageBase64, mimeType: rawMimeType = 'image/jpeg', mode = 'transfer' } = req.body;
 
     if (!imageBase64) {
       return res.status(400).json({ error: 'Data gambar bukti transfer wajib disertakan.' });
     }
+
+    const cleanBase64 = extractCleanBase64(imageBase64);
+    const headerBuf = Buffer.from(cleanBase64.slice(0, 32), 'base64');
+    const mimeType = detectImageMimeType(headerBuf, rawMimeType);
 
     const now = new Date();
 
@@ -164,6 +199,277 @@ app.post('/api/parse-receipt', async (req, res) => {
       return hasToken || (hasMeter && (hasCustName || hasCustId));
     };
 
+    const isValidVaParse = (data: any): boolean => {
+      if (!data || typeof data !== 'object') return false;
+      const vaDigits = String(data.vaNumber || '').replace(/\D/g, '');
+      const hasVa = vaDigits.length >= 8 && vaDigits !== '1280081298765432';
+      const hasAmount = Number(data.amount) > 0;
+      const hasBiller =
+        typeof data.billerName === 'string' &&
+        data.billerName.trim().length > 2 &&
+        !['null', 'undefined', 'virtual account'].includes(data.billerName.trim().toLowerCase());
+      const hasCust =
+        typeof data.customerName === 'string' &&
+        data.customerName.trim().length > 2 &&
+        !['null', 'undefined', 'dwi kurniawan', 'pelanggan va'].includes(data.customerName.trim().toLowerCase());
+      return hasVa || (hasAmount && (hasBiller || hasCust));
+    };
+
+    const isValidTransferParse = (data: any): boolean => {
+      if (!data || typeof data !== 'object') return false;
+      const hasAmount = Number(data.amount) > 0;
+      const hasRecipient =
+        typeof data.recipientName === 'string' &&
+        data.recipientName.trim().length > 1 &&
+        !['null', 'undefined', 'penerima transfer'].includes(data.recipientName.trim().toLowerCase());
+      const hasAccount =
+        typeof data.recipientAccount === 'string' &&
+        data.recipientAccount.trim().length > 3 &&
+        !['null', 'undefined', '-', '1234567890'].includes(data.recipientAccount.trim().toLowerCase());
+      const hasBank =
+        typeof data.bankSource === 'string' &&
+        data.bankSource.trim().length > 1 &&
+        !['null', 'undefined', 'm-banking', 'bank asal'].includes(data.bankSource.trim().toLowerCase());
+      const hasRef =
+        typeof data.refNumber === 'string' &&
+        data.refNumber.trim().length > 4 &&
+        !['null', 'undefined'].includes(data.refNumber.trim().toLowerCase());
+      return (
+        (hasAmount && (hasRecipient || hasAccount || hasBank)) ||
+        (hasRecipient && (hasAccount || hasBank)) ||
+        (hasAccount && hasRef)
+      );
+    };
+
+    // =========================================================================
+    // MODE AUTO: Deteksi otomatis jenis struk (khusus Share dari BRImo/Android)
+    // =========================================================================
+    if (mode === 'auto') {
+      const fallbackAuto = {
+        bankSource: 'BRI (BRImo)',
+        bankDestination: 'BANK PENERIMA',
+        recipientName: 'PENERIMA TRANSFER',
+        recipientAccount: '1234567890',
+        senderName: '',
+        senderAccount: '',
+        amount: 100000,
+        bankAdminFee: 0,
+        transactionDate: now.toLocaleDateString('id-ID'),
+        transactionTime: now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+        refNumber: 'TRX' + Date.now().toString().slice(-8),
+        transactionType: 'TRANSFER ANTAR BANK',
+        status: 'BERHASIL',
+        notes: '',
+      };
+
+      if (!ai) {
+        return res.json({
+          success: false,
+          isFallback: true,
+          detectedMode: 'transfer',
+          data: fallbackAuto,
+          warning: 'Kunci GEMINI_API_KEY belum terpasang di server.',
+        });
+      }
+
+      const promptAuto = `
+Kamu adalah ahli OCR khusus bukti transaksi keuangan Indonesia (terutama BRImo BRI, BCA, Mandiri Livin', BNI, BSI, DANA, GoPay, PLN Mobile, dll).
+Pertama, klasifikasikan jenis bukti transaksi pada gambar ke dalam salah satu dari 3 nilai untuk field "detectedMode":
+- "pln_token": jika ini adalah struk pembelian TOKEN LISTRIK PLN PRABAYAR (terdapat 20 digit angka Token/Stroom, IDPEL/No Meter, kWh, Tarif/Daya).
+- "virtual_account": jika ini adalah struk pembayaran VIRTUAL ACCOUNT (BRIVA, BCA VA, Mandiri VA, BNI VA, Kode Bayar / Nomor VA / Top-up ShopeePay/Tokopedia/DANA via VA).
+- "transfer": jika ini adalah bukti TRANSFER BANK biasa (Sesama BRI/BRImo, Transfer Antar Bank, BI-FAST, BCA, Mandiri, BNI, BSI, SeaBank, E-Wallet transfer).
+
+Kemudian ekstrak field yang relevan secara SANGAT AKURAT (tanpa kata "null" atau "undefined"):
+- detectedMode: "transfer" | "pln_token" | "virtual_account"
+- bankSource: bank/aplikasi pengirim (misal "BRI", "BCA", "MANDIRI (LIVIN')", "BNI", "DANA")
+- amount: nominal utama (integer murni tanpa Rp/titik)
+- adminFee: biaya admin bank (integer, 0 jika gratis)
+- transactionDate: tanggal transaksi (DD/MM/YYYY)
+- transactionTime: jam transaksi (misal "14:25 WIB")
+- refNumber: nomor referensi / no jurnal / no bukti
+- status: status transaksi ("BERHASIL" / "SUKSES")
+- notes: catatan/berita transfer jika ada
+- Jika "transfer": isi bankDestination, recipientName, recipientAccount (rapat tanpa spasi), senderName, senderAccount.
+- Jika "pln_token": isi meterNumber, customerId, customerName, tariffPower, tokenNumber (format 4 digit dipisah spasi: "XXXX XXXX XXXX XXXX XXXX"), kwhAmount.
+- Jika "virtual_account": isi vaNumber (rapat tanpa spasi), billerName (merchant/institusi), customerName.
+`;
+
+      let parsedAuto: any = null;
+      let rawAutoText = '';
+      for (const modelName of VISION_MODELS) {
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: {
+              parts: [
+                {
+                  inlineData: {
+                    data: cleanBase64,
+                    mimeType,
+                  },
+                },
+                { text: promptAuto },
+              ],
+            },
+            config: {
+              systemInstruction:
+                'Kamu adalah asisten OCR spesialis bukti transaksi BRImo dan perbankan Indonesia. Klasifikasikan jenis transaksi lalu ekstrak semua data ke JSON secara akurat.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  detectedMode: { type: Type.STRING },
+                  bankSource: { type: Type.STRING },
+                  bankDestination: { type: Type.STRING },
+                  recipientName: { type: Type.STRING },
+                  recipientAccount: { type: Type.STRING },
+                  senderName: { type: Type.STRING },
+                  senderAccount: { type: Type.STRING },
+                  meterNumber: { type: Type.STRING },
+                  customerId: { type: Type.STRING },
+                  customerName: { type: Type.STRING },
+                  tariffPower: { type: Type.STRING },
+                  tokenNumber: { type: Type.STRING },
+                  kwhAmount: { type: Type.STRING },
+                  vaNumber: { type: Type.STRING },
+                  billerName: { type: Type.STRING },
+                  amount: { type: Type.INTEGER },
+                  adminFee: { type: Type.INTEGER },
+                  transactionDate: { type: Type.STRING },
+                  transactionTime: { type: Type.STRING },
+                  refNumber: { type: Type.STRING },
+                  status: { type: Type.STRING },
+                  notes: { type: Type.STRING },
+                },
+                required: ['detectedMode', 'amount'],
+              },
+            },
+          });
+
+          rawAutoText = response.text || '{}';
+          const cleanedText = rawAutoText.replace(/```json\s*|```/g, '').trim();
+          const candidate = JSON.parse(cleanedText);
+          const dMode = candidate.detectedMode;
+          const valid =
+            (dMode === 'pln_token' && isValidPlnParse(candidate)) ||
+            (dMode === 'virtual_account' && isValidVaParse(candidate)) ||
+            (dMode === 'transfer' && isValidTransferParse(candidate));
+
+          if (valid) {
+            parsedAuto = candidate;
+            break;
+          }
+        } catch (err: any) {
+          console.warn(`Model ${modelName} auto-OCR failed, trying next...`, err.message || err);
+        }
+      }
+
+      if (parsedAuto) {
+        const detectedMode =
+          parsedAuto.detectedMode === 'pln_token' || parsedAuto.detectedMode === 'virtual_account'
+            ? parsedAuto.detectedMode
+            : 'transfer';
+
+        if (detectedMode === 'pln_token') {
+          let meterNum = cleanField(parsedAuto.meterNumber, '');
+          let custId = cleanField(parsedAuto.customerId, '');
+          if (!meterNum && custId) meterNum = custId;
+          if (!custId && meterNum) custId = meterNum;
+          if (!meterNum && !custId) {
+            meterNum = '32019482910';
+            custId = '52109823412';
+          }
+          let tokenNum = cleanField(parsedAuto.tokenNumber, '');
+          const tokenDigits = tokenNum.replace(/\D/g, '');
+          if (tokenDigits.length === 20) {
+            tokenNum = `${tokenDigits.slice(0, 4)} ${tokenDigits.slice(4, 8)} ${tokenDigits.slice(8, 12)} ${tokenDigits.slice(12, 16)} ${tokenDigits.slice(16, 20)}`;
+          } else {
+            const rawMatch = rawAutoText.match(/\b(\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4})\b/);
+            if (rawMatch) {
+              const rawDigits = rawMatch[1].replace(/\D/g, '');
+              tokenNum = `${rawDigits.slice(0, 4)} ${rawDigits.slice(4, 8)} ${rawDigits.slice(8, 12)} ${rawDigits.slice(12, 16)} ${rawDigits.slice(16, 20)}`;
+            }
+          }
+          let kwh = cleanField(parsedAuto.kwhAmount, '-');
+          if (kwh !== '-' && !kwh.toLowerCase().includes('kwh')) kwh = `${kwh} kWh`;
+
+          return res.json({
+            success: true,
+            isFallback: false,
+            detectedMode: 'pln_token',
+            data: {
+              meterNumber: meterNum,
+              customerId: custId,
+              customerName: cleanField(parsedAuto.customerName, 'PELANGGAN PLN'),
+              tariffPower: cleanField(parsedAuto.tariffPower, 'R1 / 1300 VA'),
+              tokenNumber: tokenNum || '3819 4820 1928 4719 0192',
+              kwhAmount: kwh,
+              amount: cleanNumber(parsedAuto.amount, 100000),
+              adminFee: 0,
+              transactionDate: cleanField(parsedAuto.transactionDate, fallbackAuto.transactionDate),
+              transactionTime: cleanField(parsedAuto.transactionTime, fallbackAuto.transactionTime),
+              refNumber: cleanField(parsedAuto.refNumber, 'PLN' + Date.now().toString().slice(-8)),
+            },
+          });
+        }
+
+        if (detectedMode === 'virtual_account') {
+          const bankSrc = cleanField(parsedAuto.bankSource, 'BRI');
+          return res.json({
+            success: true,
+            isFallback: false,
+            detectedMode: 'virtual_account',
+            data: {
+              bankSource: bankSrc,
+              vaProvider: bankSrc ? `${bankSrc} VA` : 'BRIVA',
+              vaNumber: cleanField(parsedAuto.vaNumber, '1280081298765432').replace(/\s+/g, ''),
+              billerName: cleanField(parsedAuto.billerName, 'VIRTUAL ACCOUNT'),
+              customerName: cleanField(parsedAuto.customerName, 'PELANGGAN VA'),
+              amount: cleanNumber(parsedAuto.amount, 250000),
+              adminFee: cleanNumber(parsedAuto.adminFee, 0),
+              transactionDate: cleanField(parsedAuto.transactionDate, fallbackAuto.transactionDate),
+              transactionTime: cleanField(parsedAuto.transactionTime, fallbackAuto.transactionTime),
+              refNumber: cleanField(parsedAuto.refNumber, 'BRIVA' + Date.now().toString().slice(-8)),
+              status: cleanField(parsedAuto.status, 'SUKSES'),
+              notes: cleanField(parsedAuto.notes, ''),
+            },
+          });
+        }
+
+        const source = cleanField(parsedAuto.bankSource, 'BRI');
+        return res.json({
+          success: true,
+          isFallback: false,
+          detectedMode: 'transfer',
+          data: {
+            bankSource: source,
+            bankDestination: cleanField(parsedAuto.bankDestination, source),
+            recipientName: cleanField(parsedAuto.recipientName, 'PENERIMA TRANSFER'),
+            recipientAccount: cleanField(parsedAuto.recipientAccount, '-').replace(/\s+/g, ''),
+            senderName: cleanField(parsedAuto.senderName, ''),
+            senderAccount: cleanField(parsedAuto.senderAccount, ''),
+            amount: cleanNumber(parsedAuto.amount, 100000),
+            bankAdminFee: cleanNumber(parsedAuto.adminFee, 0),
+            transactionDate: cleanField(parsedAuto.transactionDate, fallbackAuto.transactionDate),
+            transactionTime: cleanField(parsedAuto.transactionTime, fallbackAuto.transactionTime),
+            refNumber: cleanField(parsedAuto.refNumber, fallbackAuto.refNumber),
+            transactionType: 'TRANSFER ANTAR BANK',
+            status: cleanField(parsedAuto.status, 'BERHASIL'),
+            notes: cleanField(parsedAuto.notes, ''),
+          },
+        });
+      }
+
+      return res.json({
+        success: false,
+        isFallback: true,
+        detectedMode: 'transfer',
+        data: fallbackAuto,
+        warning:
+          'Gambar berhasil diterima dari Android, tetapi AI belum dapat membaca teksnya secara otomatis. Silakan pilih mode struk lalu tekan Pindai Ulang atau lengkapi formulir.',
+      });
+    }
+
     // MODE PLN TOKEN LISTRIK
     if (mode === 'pln_token') {
       const fallbackPln = {
@@ -190,7 +496,6 @@ app.post('/api/parse-receipt', async (req, res) => {
         });
       }
 
-      const cleanBase64 = extractCleanBase64(imageBase64);
       const promptPln = `
 Kamu adalah ahli OCR khusus struk dan bukti pembelian TOKEN LISTRIK PLN PRABAYAR Indonesia (dari PLN Mobile, BCA m-BCA, BRImo, Mandiri Livin', BNI Mobile, DANA, OVO, Shopee, Tokopedia, Indomaret, dll).
 Tolong periksa dan ekstrak data token listrik PLN dari gambar ini secara sangat akurat:
@@ -348,22 +653,6 @@ PENTING:
         });
       }
 
-      const isValidVaParse = (data: any): boolean => {
-        if (!data || typeof data !== 'object') return false;
-        const vaDigits = String(data.vaNumber || '').replace(/\D/g, '');
-        const hasVa = vaDigits.length >= 8 && vaDigits !== '1280081298765432';
-        const hasAmount = Number(data.amount) > 0;
-        const hasBiller =
-          typeof data.billerName === 'string' &&
-          data.billerName.trim().length > 2 &&
-          !['null', 'undefined', 'virtual account'].includes(data.billerName.trim().toLowerCase());
-        const hasCust =
-          typeof data.customerName === 'string' &&
-          data.customerName.trim().length > 2 &&
-          !['null', 'undefined', 'dwi kurniawan', 'pelanggan va'].includes(data.customerName.trim().toLowerCase());
-        return hasVa || (hasAmount && (hasBiller || hasCust));
-      };
-
       const promptVa = `
 Kamu adalah ahli OCR khusus struk dan bukti pembayaran VIRTUAL ACCOUNT di Indonesia (BRIVA BRI, BCA Virtual Account, Mandiri VA Livin', BNI VA, Permata VA, ShopeePay VA, Tokopedia VA, DANA VA, dll).
 Tolong periksa dan ekstrak data pembayaran Virtual Account dari gambar ini secara sangat akurat:
@@ -382,7 +671,6 @@ Tolong periksa dan ekstrak data pembayaran Virtual Account dari gambar ini secar
 DILARANG menggunakan kata "null" atau "undefined". Kosongkan jika tidak ada.
 `;
 
-      const cleanBase64 = extractCleanBase64(imageBase64);
       let parsedVa: any = null;
 
       for (const modelName of VISION_MODELS) {
@@ -495,8 +783,6 @@ DILARANG menggunakan kata "null" atau "undefined". Kosongkan jika tidak ada.
       });
     }
 
-    const cleanBase64 = extractCleanBase64(imageBase64);
-
     const promptText = `
 Kamu adalah ahli OCR khusus struk dan bukti transfer uang untuk SEMUA BANK & E-WALLET Indonesia:
 - BCA (m-BCA, myBCA, KlikBCA)
@@ -547,32 +833,6 @@ Tolong periksa dan ekstrak data transfer dari gambar bukti transaksi ini secara 
 
 PENTING: DILARANG mengisi kata "null" atau "undefined". Kosongkan ("") jika data tidak tertera.
 `;
-
-    const isValidTransferParse = (data: any): boolean => {
-      if (!data || typeof data !== 'object') return false;
-      const hasAmount = Number(data.amount) > 0;
-      const hasRecipient =
-        typeof data.recipientName === 'string' &&
-        data.recipientName.trim().length > 1 &&
-        !['null', 'undefined', 'penerima transfer'].includes(data.recipientName.trim().toLowerCase());
-      const hasAccount =
-        typeof data.recipientAccount === 'string' &&
-        data.recipientAccount.trim().length > 3 &&
-        !['null', 'undefined', '-', '1234567890'].includes(data.recipientAccount.trim().toLowerCase());
-      const hasBank =
-        typeof data.bankSource === 'string' &&
-        data.bankSource.trim().length > 1 &&
-        !['null', 'undefined', 'm-banking', 'bank asal'].includes(data.bankSource.trim().toLowerCase());
-      const hasRef =
-        typeof data.refNumber === 'string' &&
-        data.refNumber.trim().length > 4 &&
-        !['null', 'undefined'].includes(data.refNumber.trim().toLowerCase());
-      return (
-        (hasAmount && (hasRecipient || hasAccount || hasBank)) ||
-        (hasRecipient && (hasAccount || hasBank)) ||
-        (hasAccount && hasRef)
-      );
-    };
 
     let lastError: any = null;
     let parsedData: any = null;

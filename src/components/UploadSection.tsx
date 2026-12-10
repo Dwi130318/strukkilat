@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Upload, Camera, Clipboard, Sparkles, AlertCircle, FileImage, Check, Zap, Share2, CreditCard } from 'lucide-react';
+import { Upload, Camera, Clipboard, Sparkles, AlertCircle, FileImage, Check, Zap, Share2, CreditCard, RefreshCw, X } from 'lucide-react';
 import { ReceiptData, PlnTokenData, VirtualAccountData, AppMode } from '../types/receipt';
 import { SAMPLE_RECEIPTS, SAMPLE_VIRTUAL_ACCOUNTS } from '../utils/sampleData';
 
@@ -11,6 +11,9 @@ interface UploadSectionProps {
   isProcessing: boolean;
   setIsProcessing: (val: boolean) => void;
   defaultAgentFee: number;
+  sharedPreview?: { dataUrl: string; mimeType: string; filename?: string } | null;
+  onClearSharedPreview?: () => void;
+  onRescanSharedImage?: () => void;
 }
 
 export function UploadSection({
@@ -21,6 +24,9 @@ export function UploadSection({
   isProcessing,
   setIsProcessing,
   defaultAgentFee,
+  sharedPreview,
+  onClearSharedPreview,
+  onRescanSharedImage,
 }: UploadSectionProps) {
   const [dragOver, setDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -662,6 +668,49 @@ export function UploadSection({
         )}
       </div>
 
+      {/* SHARED IMAGE PREVIEW (MEMORY ONLY - FROM BRImo / ANDROID SHARE SHEET) */}
+      {sharedPreview && (
+        <div className="mt-3 p-3 bg-slate-900/90 border border-emerald-500/40 rounded-xl flex items-center gap-3">
+          <img
+            src={sharedPreview.dataUrl}
+            alt="Bukti transaksi yang dibagikan"
+            className="w-16 h-20 object-contain rounded-lg bg-white border border-slate-700 shrink-0"
+          />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Gambar diterima dari Bagikan Langsung</span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Jika jenis struk berbeda, pilih tab 1/2/3 di atas lalu tekan <strong>Pindai Ulang Mode Ini</strong>.
+            </p>
+            <div className="flex items-center gap-2 mt-2">
+              {onRescanSharedImage && (
+                <button
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={onRescanSharedImage}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 transition"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isProcessing ? 'animate-spin' : ''}`} />
+                  <span>Pindai Ulang Mode Ini</span>
+                </button>
+              )}
+              {onClearSharedPreview && (
+                <button
+                  type="button"
+                  onClick={onClearSharedPreview}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] flex items-center gap-1 transition"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Tutup</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DIRECT SHARE TIP BANNER */}
       <div className="mt-3 p-3 bg-gradient-to-r from-indigo-950/60 to-slate-900 border border-indigo-500/30 rounded-xl flex items-center justify-between text-xs text-indigo-200">
         <div className="flex items-center gap-2.5">
@@ -669,9 +718,9 @@ export function UploadSection({
             <Share2 className="w-4 h-4" />
           </div>
           <div className="text-[11px] leading-snug">
-            <span className="font-bold text-white block text-xs">Kirim Langsung dari M-Banking (BRImo):</span>
+            <span className="font-bold text-white block text-xs">Bagikan Langsung dari BRImo (Tanpa Screenshot!):</span>
             <span className="text-slate-300">
-              Selesai transfer di BRImo ➡️ Tekan tombol <strong>"Bagikan / Share"</strong> ➡️ Pilih aplikasi <strong>StrukKilat</strong>!
+              Instal StrukKilat lewat Chrome (<strong>Instal Aplikasi</strong>). Selesai transaksi di BRImo ➡️ ketuk <strong>Bagikan / Share</strong> ➡️ pilih <strong>StrukKilat</strong>!
             </span>
           </div>
         </div>
