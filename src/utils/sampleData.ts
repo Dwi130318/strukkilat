@@ -211,7 +211,7 @@ export const SAMPLE_RECEIPTS: ReceiptData[] = [
   {
     id: 'sample-mandiri-2',
     bankSource: "Mandiri Livin'",
-    bankDestination: 'BANK MANDIRI',
+    bankDestination: 'MANDIRI',
     recipientName: 'SITI NURHALIZA',
     recipientAccount: '1370019283741',
     senderName: '',

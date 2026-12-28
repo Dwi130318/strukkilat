@@ -1,6 +1,6 @@
 import React, { forwardRef } from 'react';
 import { ReceiptData, StoreProfile, PrintSettings } from '../types/receipt';
-import { formatRupiah } from '../utils/escpos';
+import { formatRupiah, formatBankDestination } from '../utils/escpos';
 
 interface ReceiptViewProps {
   receipt: ReceiptData;
@@ -173,7 +173,7 @@ export const ReceiptView = forwardRef<HTMLDivElement, ReceiptViewProps>(
             <div className="flex items-start">
               <span className="w-[110px] shrink-0 uppercase">BANK TUJUAN</span>
               <span className="mr-2">:</span>
-              <span className="font-semibold uppercase">{safeStr(receipt.bankDestination, '-')}</span>
+              <span className="font-semibold uppercase">{formatBankDestination(receipt.bankDestination, '-')}</span>
             </div>
 
             {/* NO. REKENING (TANPA SPASI) */}

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Upload, Camera, Clipboard, Sparkles, AlertCircle, FileImage, Check, Zap, Share2, CreditCard, RefreshCw, X } from 'lucide-react';
 import { ReceiptData, PlnTokenData, VirtualAccountData, AppMode } from '../types/receipt';
 import { SAMPLE_RECEIPTS, SAMPLE_VIRTUAL_ACCOUNTS } from '../utils/sampleData';
+import { formatBankDestination } from '../utils/escpos';
 
 interface UploadSectionProps {
   mode: AppMode;
@@ -287,7 +288,10 @@ export function UploadSection({
         const total = nominal + bankFee;
 
         const srcBank = cleanStr(parsed.bankSource, 'M-BANKING');
-        const destBank = cleanStr(parsed.bankDestination, srcBank !== 'M-BANKING' ? srcBank : 'BANK TUJUAN');
+        const destBank = formatBankDestination(
+          cleanStr(parsed.bankDestination, ''),
+          srcBank !== 'M-BANKING' ? formatBankDestination(srcBank, 'BANK TUJUAN') : 'BANK TUJUAN'
+        );
 
         const newReceipt: ReceiptData = {
           id: 'receipt-' + Date.now(),

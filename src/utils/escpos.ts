@@ -9,6 +9,21 @@ export function formatRupiah(amount: number): string {
   }).format(amount).replace('IDR', 'Rp');
 }
 
+// Strip leading "BANK " prefix from destination bank names (e.g. "BANK BRI" -> "BRI")
+// while keeping names like "SEABANK" / "MAYBANK" intact.
+export function formatBankDestination(name: string | null | undefined, fallback: string = '-'): string {
+  if (!name) return fallback;
+  const s = String(name).trim();
+  if (!s || ['null', 'undefined', 'none', 'n/a'].includes(s.toLowerCase())) {
+    return fallback;
+  }
+  if (/^bank\s+(tujuan|penerima)$/i.test(s)) {
+    return s;
+  }
+  const stripped = s.replace(/^(?:PT\.?\s+)?BANK\s+/i, '').trim();
+  return stripped || s;
+}
+
 // Text padding helper for ESC/POS fixed column widths (32 chars for 58mm, 48 chars for 80mm)
 export function formatTwoColumns(left: string, right: string, width: number): string {
   const leftStr = String(left || '');
@@ -189,7 +204,7 @@ export function generateReceiptEscPos(
       builder.textLine(`${paddedLabel}: ${value}`);
     };
 
-    printRow('BANK TUJUAN', receipt.bankDestination.toUpperCase());
+    printRow('BANK TUJUAN', formatBankDestination(receipt.bankDestination, '-').toUpperCase());
     printRow('NO. REKENING', (receipt.recipientAccount || '').replace(/\s+/g, ''));
     printRow('NAMA PENERIMA', receipt.recipientName.toUpperCase());
 
@@ -288,7 +303,7 @@ export function generateReceiptEscPos(
 
   // 4. Data Transfer
   builder.twoColumns('Sumber', receipt.bankSource);
-  builder.twoColumns('Bank Tujuan', receipt.bankDestination);
+  builder.twoColumns('Bank Tujuan', formatBankDestination(receipt.bankDestination, '-').toUpperCase());
   builder.twoColumns('No Rekening', (receipt.recipientAccount || '').replace(/\s+/g, ''));
   builder.twoColumns('Penerima', receipt.recipientName);
   

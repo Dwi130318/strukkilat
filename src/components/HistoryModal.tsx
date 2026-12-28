@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, History, Trash2, ArrowUpRight, Search, FileText } from 'lucide-react';
 import { ReceiptData } from '../types/receipt';
-import { formatRupiah } from '../utils/escpos';
+import { formatRupiah, formatBankDestination } from '../utils/escpos';
 
 interface HistoryModalProps {
   isOpen: boolean;
@@ -111,8 +111,8 @@ export function HistoryModal({
                     <span className="text-xs font-bold text-white uppercase group-hover:text-indigo-300">
                       {item.recipientName}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">
-                      {item.bankDestination}
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono uppercase">
+                      {formatBankDestination(item.bankDestination, '-')}
                     </span>
                     <span className="text-[10px] text-emerald-400 font-medium">
                       {item.status}

@@ -176,6 +176,14 @@ app.post('/api/parse-receipt', async (req, res) => {
       return s;
     };
 
+    // Remove leading "BANK " prefix on destination bank (e.g. "BANK BRI" -> "BRI", keep "SEABANK")
+    const cleanBankDestination = (val: any, fallback: string = ''): string => {
+      const s = cleanField(val, fallback);
+      if (!s || /^bank\s+(tujuan|penerima)$/i.test(s)) return s;
+      const stripped = s.replace(/^(?:PT\.?\s+)?BANK\s+/i, '').trim();
+      return stripped || s;
+    };
+
     // Helper to safely parse numbers
     const cleanNumber = (val: any, fallback: number = 0): number => {
       if (typeof val === 'number') return Math.round(val);
@@ -289,7 +297,7 @@ Kemudian ekstrak field yang relevan secara SANGAT AKURAT (tanpa kata "null" atau
 - refNumber: nomor referensi / no jurnal / no bukti
 - status: status transaksi ("BERHASIL" / "SUKSES")
 - notes: catatan/berita transfer jika ada
-- Jika "transfer": isi bankDestination, recipientName, recipientAccount (rapat tanpa spasi), senderName, senderAccount.
+- Jika "transfer": isi bankDestination (tanpa kata "BANK" di depan, langsung singkat seperti "BRI", "BNI", "BSI", "BCA", "MANDIRI", "DANA", "SHOPEEPAY"), recipientName, recipientAccount (rapat tanpa spasi), senderName, senderAccount.
 - Jika "pln_token": isi meterNumber, customerId, customerName, tariffPower, tokenNumber (format 4 digit dipisah spasi: "XXXX XXXX XXXX XXXX XXXX"), kwhAmount.
 - Jika "virtual_account": isi vaNumber (rapat tanpa spasi), billerName (merchant/institusi), customerName.
 `;
@@ -443,7 +451,7 @@ Kemudian ekstrak field yang relevan secara SANGAT AKURAT (tanpa kata "null" atau
           detectedMode: 'transfer',
           data: {
             bankSource: source,
-            bankDestination: cleanField(parsedAuto.bankDestination, source),
+            bankDestination: cleanBankDestination(parsedAuto.bankDestination, source),
             recipientName: cleanField(parsedAuto.recipientName, 'PENERIMA TRANSFER'),
             recipientAccount: cleanField(parsedAuto.recipientAccount, '-').replace(/\s+/g, ''),
             senderName: cleanField(parsedAuto.senderName, ''),
@@ -804,8 +812,8 @@ Tolong periksa dan ekstrak data transfer dari gambar bukti transaksi ini secara 
    - BSI -> "BSI"
    - DANA -> "DANA", GoPay -> "GOPAY", OVO -> "OVO", ShopeePay -> "SHOPEEPAY", SeaBank -> "SEABANK".
 
-2. bankDestination: Nama bank atau e-wallet tujuan transfer (misal: "BRI", "BCA", "MANDIRI", "BNI", "DANA", "SHOPEEPAY", dll).
-   - Jika transfer ke SESAMA BANK (misal sesama BCA atau sesama BRI), isi bankDestination sama dengan bankSource.
+2. bankDestination: Nama bank atau e-wallet tujuan transfer TANPA kata "BANK" di depan (contoh: "BRI", "BCA", "MANDIRI", "BNI", "BSI", "BTN", "DANA", "SHOPEEPAY", dll). DILARANG menulis "BANK BRI", "BANK BNI", atau "BANK BSI" — langsung tulis "BRI", "BNI", "BSI".
+   - Jika transfer ke SESAMA BANK (misal sesama BCA atau sesama BRI), isi bankDestination sama dengan bankSource tanpa kata "BANK".
 
 3. recipientName: Nama lengkap pemilik rekening penerima transfer yang tertera pada bukti transfer.
 
@@ -897,7 +905,7 @@ PENTING: DILARANG mengisi kata "null" atau "undefined". Kosongkan ("") jika data
 
     if (parsedData) {
       const source = cleanField(parsedData.bankSource, fallbackDraft.bankSource);
-      const destination = cleanField(parsedData.bankDestination, source || fallbackDraft.bankDestination);
+      const destination = cleanBankDestination(parsedData.bankDestination, source || fallbackDraft.bankDestination);
       const recipient = cleanField(parsedData.recipientName, fallbackDraft.recipientName);
       const account = cleanField(parsedData.recipientAccount, fallbackDraft.recipientAccount).replace(/\s+/g, '');
 
@@ -972,9 +980,28 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
       },
       appType: 'spa',
     });
+
+    // When HMR is disabled, prevent @vite/client from opening a failing WebSocket to port 24678
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) return next();
+        const patchedCode = result.code.replace(
+          /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+          'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.send(patchedCode);
+      } catch {
+        return next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');

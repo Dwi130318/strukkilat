@@ -88,7 +88,7 @@ if ($mode === 'auto') {
 {
   \"detectedMode\": \"transfer | pln_token | virtual_account\",
   \"bankSource\": \"string\",
-  \"bankDestination\": \"string\",
+  \"bankDestination\": \"string (langsung nama bank singkat tanpa kata BANK, misal: BRI, BNI, BSI, BCA, MANDIRI)\",
   \"recipientName\": \"string\",
   \"recipientAccount\": \"string\",
   \"senderName\": \"string\",
@@ -143,7 +143,7 @@ if ($mode === 'auto') {
     $prompt = "Kamu adalah ahli OCR khusus struk dan bukti transfer uang untuk SEMUA BANK & E-WALLET Indonesia (BCA, Mandiri Livin, BRImo BRI, BNI, BSI, DANA, GoPay, OVO, ShopeePay, Seabank, Jago, Neo, dll). Ekstrak seluruh informasi transfer dari gambar bukti transaksi ini dalam format JSON murni tanpa markdown:
 {
   \"bankSource\": \"string (nama bank pengirim: BCA, MANDIRI, BRI, BNI, BSI, DANA, GOPAY, OVO, SHOPEEPAY, SEABANK, dll)\",
-  \"bankDestination\": \"string (nama bank tujuan, misal: BRI, BCA, MANDIRI, BNI, DANA. Jika sesama bank isi sama dengan bankSource)\",
+  \"bankDestination\": \"string (nama bank tujuan TANPA kata BANK di depan, misal: BRI, BCA, MANDIRI, BNI, BSI, DANA. Jangan tulis BANK BRI. Jika sesama bank isi sama dengan bankSource)\",
   \"recipientName\": \"string (nama lengkap penerima)\",
   \"recipientAccount\": \"string (nomor rekening atau nomor HP penerima)\",
   \"senderName\": \"string (nama pengirim jika ada)\",
@@ -225,6 +225,13 @@ foreach ($models as $modelName) {
 if ($parsedResult) {
     if (!empty($parsedResult['recipientAccount'])) {
         $parsedResult['recipientAccount'] = preg_replace('/\s+/', '', strval($parsedResult['recipientAccount']));
+    }
+    if (!empty($parsedResult['bankDestination'])) {
+        $dest = trim(strval($parsedResult['bankDestination']));
+        if (!preg_match('/^bank\s+(tujuan|penerima)$/i', $dest)) {
+            $stripped = trim(preg_replace('/^(?:PT\.?\s+)?BANK\s+/i', '', $dest));
+            $parsedResult['bankDestination'] = $stripped !== '' ? $stripped : $dest;
+        }
     }
     $detectedMode = !empty($parsedResult['detectedMode']) ? $parsedResult['detectedMode'] : ($mode === 'auto' ? 'transfer' : $mode);
     echo json_encode([

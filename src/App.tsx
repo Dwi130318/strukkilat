@@ -38,6 +38,7 @@ import {
   getActiveBluetoothDevice,
   getRawBtUrl,
   formatRupiah,
+  formatBankDestination,
 } from './utils/escpos';
 
 import { ReceiptView } from './components/ReceiptView';
@@ -292,7 +293,7 @@ export default function App() {
         const cleanReceipt: ReceiptData = {
           id: 'receipt-' + Date.now(),
           bankSource: parsed.bankSource || 'BRI (BRImo)',
-          bankDestination: parsed.bankDestination || 'BANK TUJUAN',
+          bankDestination: formatBankDestination(parsed.bankDestination, 'BANK TUJUAN'),
           recipientName: parsed.recipientName || 'PENERIMA TRANSFER',
           recipientAccount: String(parsed.recipientAccount || '-').replace(/\s+/g, ''),
           senderName: parsed.senderName || '',
@@ -818,7 +819,7 @@ ${store.address ? store.address + '\n' : ''}${store.postalCode ? store.postalCod
 STRUK
 TRANSFER ANTAR BANK
 
-BANK TUJUAN    : ${receipt.bankDestination.toUpperCase()}
+BANK TUJUAN    : ${formatBankDestination(receipt.bankDestination, '-').toUpperCase()}
 NO. REKENING   : ${(receipt.recipientAccount || '').replace(/\s+/g, '')}
 NAMA PENERIMA  : ${receipt.recipientName.toUpperCase()}
 NO REFF        : ${refFormatted}
